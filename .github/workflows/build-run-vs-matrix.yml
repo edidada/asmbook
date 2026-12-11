@@ -129,7 +129,7 @@ jobs:
           $toolset = '${{ matrix.toolset }}'
           $toolsetProps = Get-ChildItem -Path (Join-Path $vsPath 'MSBuild\Microsoft\VC') `
             -Recurse -Filter 'Toolset.props' -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match "\\PlatformToolsets\\$toolset\\Toolset\.props$" } |
+            Where-Object { $_.FullName -match "\\Platforms\\(x64|x86|Win32)\\PlatformToolsets\\$toolset\\Toolset\.props$" } |
             Select-Object -First 1
           if (-not $toolsetProps) {
             throw "Platform toolset $toolset is not installed in $vsPath."
