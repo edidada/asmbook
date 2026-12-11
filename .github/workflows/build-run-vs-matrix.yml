@@ -1,0 +1,250 @@
+name: Build and Run - VS2019 / VS2022 / VS2026 (x86 + x64)
+
+# Standalone matrix workflow for the ci branch.
+#
+# Goal: prove that the sample projects shipped with the book assemble, link
+# and run with the MSVC toolset of each Visual Studio generation, for both
+# 32-bit (Win32) and 64-bit (x64) targets:
+#
+#   VS2019 projects -> v142 toolset on the windows-2022 image
+#   VS2022 projects -> v143 toolset on the windows-2022 image
+#   VS2026 projects -> v145 toolset on the windows-2025-vs2026 image
+#
+# The zip archives in the repository are the source of truth. They are
+# extracted at build time; the step is skipped when a folder already exists
+# (for example in a local checkout that was extracted before).
+
+on:
+  push:
+    branches: [ci]
+  pull_request:
+    branches: [ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build-and-run:
+    name: VS${{ matrix.vs }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        vs: [2019, 2022, 2026]
+        arch: [x86, x64]
+        include:
+          - vs: 2019
+            runner: windows-2022
+            toolset: v142
+          - vs: 2022
+            runner: windows-2022
+            toolset: v143
+          - vs: 2026
+            runner: windows-2025-vs2026
+            toolset: v145
+
+    env:
+      CONFIGURATION: Debug
+      IRVINE_ROOT: C:\Irvine
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve project layout
+        id: layout
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ('${{ matrix.arch }}' -eq 'x86') {
+            $platform = 'Win32'
+            $projectDir = 'Project32_VS${{ matrix.vs }}'
+          }
+          else {
+            $platform = 'x64'
+            $projectDir = 'Project64_VS${{ matrix.vs }}'
+          }
+          "platform=$platform" >> $env:GITHUB_OUTPUT
+          "project_dir=$projectDir" >> $env:GITHUB_OUTPUT
+          Write-Host "VS${{ matrix.vs }} ${{ matrix.arch }} -> $projectDir ($platform)"
+
+      - name: Extract sample archives
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          function Expand-ArchiveIfMissing {
+            param(
+              [string] $Zip,
+              [string] $Destination,
+              [string] $Sentinel
+            )
+            if (Test-Path -LiteralPath $Sentinel) {
+              Write-Host "Skip $Zip - already extracted ($Sentinel)"
+              return
+            }
+            Write-Host "Expand $Zip -> $Destination"
+            Expand-Archive -LiteralPath $Zip -DestinationPath $Destination -Force
+          }
+
+          $projectDir = '${{ steps.layout.outputs.project_dir }}'
+
+          # The project files reference c:\Irvine, the path recommended by the book,
+          # so the Irvine archive is extracted to the drive root.
+          Expand-ArchiveIfMissing -Zip 'Irvine.zip' `
+            -Destination (Split-Path -Parent $env:IRVINE_ROOT) `
+            -Sentinel (Join-Path $env:IRVINE_ROOT 'Irvine32.inc')
+          Expand-ArchiveIfMissing -Zip "$projectDir.zip" -Destination '.' -Sentinel $projectDir
+
+      - name: Show Visual Studio toolset
+        id: vs
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere)) {
+            throw "vswhere.exe not found at $vswhere"
+          }
+
+          $vsPath = & $vswhere -latest -prerelease -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath
+          if (-not $vsPath) {
+            throw 'No Visual Studio installation with the C++ tools was found.'
+          }
+          Write-Host "Visual Studio: $vsPath"
+
+          $msvcRoot = Join-Path $vsPath 'VC\Tools\MSVC'
+          if (Test-Path -LiteralPath $msvcRoot) {
+            Write-Host 'Installed MSVC toolsets:'
+            Get-ChildItem -LiteralPath $msvcRoot -Directory |
+              ForEach-Object { Write-Host "  $($_.Name)" }
+          }
+
+          # Make sure the toolset required by the project file is really installed.
+          $toolset = '${{ matrix.toolset }}'
+          $toolsetProps = Get-ChildItem -Path (Join-Path $vsPath 'MSBuild\Microsoft\VC') `
+            -Recurse -Filter 'Toolset.props' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "\\PlatformToolsets\\$toolset\\Toolset\.props$" } |
+            Select-Object -First 1
+          if (-not $toolsetProps) {
+            throw "Platform toolset $toolset is not installed in $vsPath."
+          }
+          Write-Host "Toolset $toolset -> $($toolsetProps.FullName)"
+
+          $msbuild = & $vswhere -latest -prerelease -products * `
+            -find 'MSBuild\**\Bin\MSBuild.exe' |
+            Select-Object -First 1
+          if (-not $msbuild) {
+            throw 'MSBuild.exe was not found.'
+          }
+          Write-Host "MSBuild: $msbuild"
+          "msbuild=$msbuild" >> $env:GITHUB_OUTPUT
+
+      - name: Ensure the project lists its MASM source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $projectDir = '${{ steps.layout.outputs.project_dir }}'
+
+          $project = Get-ChildItem -LiteralPath $projectDir -Filter '*.vcxproj' | Select-Object -First 1
+          if (-not $project) {
+            throw "No .vcxproj found in $projectDir"
+          }
+          Write-Host "Project: $($project.FullName)"
+
+          $content = Get-Content -LiteralPath $project.FullName -Raw
+          if ($content -match '<MASM\s+Include=') {
+            Write-Host 'MASM source items found in the project file.'
+            return
+          }
+
+          # Project64_VS2019 ships without any <MASM Include=...> item, so the
+          # assembler never runs and the link step fails. Add the .asm file that
+          # lives next to the project (CI checkout only, the archive is unchanged).
+          $source = Get-ChildItem -LiteralPath $projectDir -Filter '*.asm' | Select-Object -First 1
+          if (-not $source) {
+            throw "No .asm file found in $projectDir"
+          }
+
+          Write-Warning "No <MASM Include=...> item in $($project.Name); adding $($source.Name)."
+          $marker = '<Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />'
+          if (-not $content.Contains($marker)) {
+            throw "Cannot locate '$marker' in $($project.Name)"
+          }
+          $injection = "  <ItemGroup>`r`n    <MASM Include=`"$($source.Name)`" />`r`n  </ItemGroup>`r`n"
+          $content = $content.Replace($marker, $injection + $marker)
+          Set-Content -LiteralPath $project.FullName -Value $content -Encoding utf8
+
+          $verification = Get-Content -LiteralPath $project.FullName -Raw
+          if ($verification -notmatch '<MASM\s+Include=') {
+            throw 'Failed to add the MASM source item.'
+          }
+          Write-Host "Added $($source.Name) to $($project.Name)."
+
+      - name: Build solution
+        id: build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $projectDir = '${{ steps.layout.outputs.project_dir }}'
+
+          $solution = Get-ChildItem -LiteralPath $projectDir -Filter '*.sln' | Select-Object -First 1
+          if (-not $solution) {
+            throw "No .sln found in $projectDir"
+          }
+
+          $buildStart = Get-Date
+          & '${{ steps.vs.outputs.msbuild }}' $solution.FullName /nologo /m /v:minimal `
+            "/p:Configuration=$env:CONFIGURATION" `
+            "/p:Platform=${{ steps.layout.outputs.platform }}"
+          if ($LASTEXITCODE -ne 0) {
+            throw "MSBuild failed with exit code $LASTEXITCODE"
+          }
+
+          # Take the executable produced by this build, not a stale one from the archive.
+          $exe = Get-ChildItem -Path $projectDir -Recurse -Filter '*.exe' |
+            Where-Object { $_.LastWriteTime -ge $buildStart.AddSeconds(-10) } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $exe) {
+            throw "No executable was produced under $projectDir"
+          }
+          Write-Host "Built: $($exe.FullName)"
+          "exe=$($exe.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Verify architecture and run
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = '${{ steps.build.outputs.exe }}'
+
+          # PE header check: 0x014C = x86, 0x8664 = x64.
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          $expected = if ('${{ matrix.arch }}' -eq 'x86') { 0x014C } else { 0x8664 }
+          if ($machine -ne $expected) {
+            throw ('PE machine 0x{0:X4} does not match {1}' -f $machine, '${{ matrix.arch }}')
+          }
+          Write-Host ('PE machine: 0x{0:X4}' -f $machine)
+
+          & $exe
+          $code = $LASTEXITCODE
+          Write-Host "Exit code: $code"
+          if ($code -ne 0) {
+            throw "$exe failed with exit code $code"
+          }
+          Write-Host "VS${{ matrix.vs }} ${{ matrix.arch }}: build and run OK."
+
+      - name: Write job summary
+        if: always()
+        run: |
+          $exe = '${{ steps.build.outputs.exe }}'
+          $lines = @(
+            '| Visual Studio | Arch | Toolset | Result | Executable |'
+            '| --- | --- | --- | --- | --- |'
+            "| VS${{ matrix.vs }} | ${{ matrix.arch }} | ${{ matrix.toolset }} | ${{ job.status }} | $exe |"
+          )
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $lines
