@@ -185,6 +185,35 @@ jobs:
           }
           Write-Host "Added $($source.Name) to $($project.Name)."
 
+      - name: Align the stack for the 64-bit entry point
+        if: matrix.arch == 'x64'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $projectDir = '${{ steps.layout.outputs.project_dir }}'
+
+          $source = Get-ChildItem -LiteralPath $projectDir -Filter '*.asm' | Select-Object -First 1
+          if (-not $source) {
+            throw "No .asm file found in $projectDir"
+          }
+
+          $content = Get-Content -LiteralPath $source.FullName -Raw
+          if ($content -match '(?im)^[ \t]*sub[ \t]+rsp[ \t]*,[ \t]*28h') {
+            Write-Host "$($source.Name) already aligns the stack."
+            return
+          }
+
+          # Windows 11 24H2 / Windows Server 2025 (build 26100) faults with
+          # 0xC0000005 inside ExitProcess when the caller does not align RSP to
+          # 16 bytes and reserve the 32-byte shadow space. The book's 64-bit
+          # template calls ExitProcess straight from the entry point, so add the
+          # canonical 40-byte prologue (32 shadow + 8 alignment) in CI only.
+          $patched = $content -replace '(?im)^([ \t]*main[ \t]+proc[ \t]*)\r?$', "`$1`r`n`tsub rsp,28h"
+          if ($patched -notmatch '(?im)^[ \t]*sub[ \t]+rsp[ \t]*,[ \t]*28h') {
+            throw "Could not add the prologue to $($source.Name)"
+          }
+          Set-Content -LiteralPath $source.FullName -Value $patched -Encoding utf8
+          Write-Warning "Added 'sub rsp,28h' to $($source.Name) for the Windows 26100 ABI."
+
       - name: Build solution
         id: build
         run: |
@@ -248,3 +277,7 @@ jobs:
             "| VS${{ matrix.vs }} | ${{ matrix.arch }} | ${{ matrix.toolset }} | ${{ job.status }} | $exe |"
           )
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $lines
+          if ('${{ matrix.arch }}' -eq 'x64') {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ''
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'The 64-bit sample was built with a `sub rsp,28h` prologue (Windows 26100 ABI: 16-byte stack alignment plus 32-byte shadow space before calling ExitProcess).'
+          }
