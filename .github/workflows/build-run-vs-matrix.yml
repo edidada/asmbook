@@ -131,7 +131,7 @@ jobs:
             -Recurse -Filter 'Toolset.props' -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match "\\PlatformToolsets\\$toolset\\Toolset\.props$" }
           $desktop = $candidates |
-            Where-Object { $_.FullName -match '\\Platforms\\(x64|x86|Win32)\\PlatformToolsets\\' }
+            Where-Object { $_.FullName -match '\\Platforms\\(x64|x86|Win32)\\PlatformToolsets\\' -and $_.FullName -notmatch 'Application Type' }
           $toolsetProps = if ($desktop) { $desktop | Select-Object -First 1 } else { $candidates | Select-Object -First 1 }
           if (-not $toolsetProps) {
             throw "Platform toolset $toolset is not installed in $vsPath."
