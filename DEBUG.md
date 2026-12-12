@@ -34,11 +34,13 @@ Expand-Archive -LiteralPath Project64_VS2022.zip -DestinationPath .
 ```powershell
 cd D:\develops\git\github\asm\asmbook
 
-# 32 位
+# 预设（CMakePresets.json），推荐
+cmake --preset x86 ; cmake --build --preset x86-debug
+cmake --preset x64 ; cmake --build --preset x64-debug
+
+# 或者手写参数
 cmake -S . -B build/x86 -G "Visual Studio 17 2022" -A Win32
 cmake --build build/x86 --config Debug
-
-# 64 位
 cmake -S . -B build/x64 -G "Visual Studio 17 2022" -A x64
 cmake --build build/x64 --config Debug
 ```
@@ -53,10 +55,20 @@ cmake --build build/x64 --config Debug
 
 要点：
 
+- **只能用 Visual Studio 生成器**。CMake 的 Ninja / Makefile 生成器没有 MASM 规则，会把链接选项塞给 `ml64.exe` 并报 `A1000: cannot open file`；脚本在第 6 行就会直接拦下非 VS 生成器。
 - `CMakeLists.txt` 里开启了 `CXX` 语言只是为了让 CMake 初始化 MSVC 链接器及其标志；仓库没有 C++ 源码。
 - MASM 头文件搜索路径来自 `ASMBOOK_IRVINE_DIR`（默认仓库内 `Irvine/`），可用 `-DASMBOOK_IRVINE_DIR=<目录>` 覆盖。
 - 32 位链接必须 `/SAFESEH:NO`（`Irvine32.lib` 没有 SEH 表）；64 位必须 `/ENTRY:main`（样本没有 CRT 启动代码）。这些已在脚本里设置。
 - **不注册任何测试**：没有 `enable_testing()` / `add_test`，`ctest` 是空的；需要运行时手工执行 exe。
+
+### CLion
+
+CLion 默认用 Ninja（`-G Ninja`），对它来说 `CMAKE_VS_PLATFORM_NAME` 为空，而且 Ninja 根本编不了 MASM，所以必须换成 VS 生成器。两种做法：
+
+1. **用预设**（推荐）：`设置 | 构建、执行、部署 | CMake` 里启用预设配置文件，或在 CMake 选项填 `--preset x64`（32 位用 `--preset x86`）。预设默认是禁用状态，需要手动勾选。
+2. **改生成器**：同一页的 `生成器` 选 `Visual Studio 17 2022`，并确保架构是 `x64` / `Win32`。
+
+切换生成器后执行 `工具 | CMake | 重置 CMake 缓存并重新加载`，否则旧的 Ninja 缓存会继续被使用。
 
 ## 2. 用 Visual Studio 调试
 

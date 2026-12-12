@@ -1,5 +1,6 @@
 # Local/CI build output
 /build/
+/cmake-build-*/
 .idea/
 
 # Visual Studio scratch files that the sample archives happen to carry.

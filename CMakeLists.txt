@@ -4,11 +4,20 @@ cmake_minimum_required(VERSION 3.20)
 # (8th edition). One build tree per target architecture, because MASM uses
 # ml.exe for 32-bit and ml64.exe for 64-bit output:
 #
+#   cmake --preset x86 && cmake --build --preset x86-debug
+#   cmake --preset x64 && cmake --build --preset x64-debug
+#
+# or, without the presets:
+#
 #   cmake -S . -B build/x86 -G "Visual Studio 17 2022" -A Win32
 #   cmake --build build/x86 --config Debug
 #
 #   cmake -S . -B build/x64 -G "Visual Studio 17 2022" -A x64
 #   cmake --build build/x64 --config Debug
+#
+# MASM only works with the Visual Studio generators. The Ninja and Makefile
+# generators have no MASM build rule; they hand the linker flags to ml.exe and
+# fail with "A1000: cannot open file" (this is why the IDE defaults do not work).
 #
 # CXX is enabled only so that CMake initialises the MSVC linker and its flag
 # sets; the project contains no C++ sources. Everything the samples need is in
@@ -16,6 +25,17 @@ cmake_minimum_required(VERSION 3.20)
 # so no external C:\Irvine installation is required.
 #
 # No tests are registered here; run the executables manually if needed.
+
+# Fail before the compiler checks: a non-Visual-Studio generator cannot build
+# MASM targets at all.
+if(NOT CMAKE_GENERATOR MATCHES "^Visual Studio")
+  message(FATAL_ERROR
+    "Generator '${CMAKE_GENERATOR}' cannot build MASM targets.\n"
+    "Configure with the Visual Studio generator instead, for example:\n"
+    "  cmake -S . -B build/x64 -G \"Visual Studio 17 2022\" -A x64\n"
+    "or use the shipped presets:\n"
+    "  cmake --preset x64")
+endif()
 
 project(asmbook LANGUAGES CXX ASM_MASM)
 
