@@ -60,7 +60,7 @@ cmake --build build/x64 --config Debug
 - 32 位 / 64 位库源码与 C 混合样本 → 汇编成 object 库（`asm_*`）
 - 16 位实模式样本 → `ml /c /omf` 汇编成 OMF obj（不链接，DOS 链接参数由 `make16_*.bat` 决定）
 
-本机实测：x86 树 131 个 exe + 38 个 16 位 obj，x64 树 17 个 exe。少数上游文件无法汇编（`ch08/Smallint.asm` 的 `PROC` 缺过程名、`ch11/TimingLoop.asm` 注释前缺分号）以及 `ch13/ArraySum_bak` 里编译器生成的清单文件，已列入 `ASMBOOK_EXCLUDED` 并附原因。
+CI 实测：x86 树 129 个 exe + 37 个 16 位 obj，x64 树 17 个 exe（以 CI 实测为准）。少数上游文件无法汇编（`ch08/Smallint.asm` 的 `PROC` 缺过程名、`ch11/TimingLoop.asm` 注释前缺分号）以及 `ch13/ArraySum_bak` 里编译器生成的清单文件，已列入 `ASMBOOK_EXCLUDED` 并附原因。
 
 要点：
 
