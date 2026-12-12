@@ -10,3 +10,4 @@
 
 # Local/CI build output
 /build/
+.idea/
