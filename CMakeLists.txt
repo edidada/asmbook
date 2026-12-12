@@ -119,3 +119,11 @@ else()
   asmbook_add_sample(AddTwoSum_64
     "${CMAKE_CURRENT_SOURCE_DIR}/Project64_VS2022/AddTwoSum_64.asm")
 endif()
+
+# ---------------------------------------------------------------------------
+# Every sample in the book's Examples tree
+# ---------------------------------------------------------------------------
+# One target per program (or per source file for library / C-mixed samples);
+# see cmake/AsmSamples.cmake for the rules.
+include(cmake/AsmSamples.cmake)
+asmbook_add_book_samples("${CMAKE_CURRENT_SOURCE_DIR}/Irvine/Examples")

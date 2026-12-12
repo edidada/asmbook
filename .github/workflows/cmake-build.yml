@@ -1,0 +1,73 @@
+name: CMake Build All Samples
+
+# Builds every sample in Irvine/Examples with CMake (Visual Studio generator),
+# once for 32-bit (ml.exe, plus the 16-bit samples via "ml -omf") and once for
+# 64-bit (ml64.exe). No tests are registered or run.
+
+on:
+  push:
+    branches: [ci]
+  pull_request:
+    branches: [ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    name: CMake ${{ matrix.arch }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Show toolchain
+        run: |
+          cmake --version
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.arch }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.arch }}-debug
+
+      - name: Summarize
+        if: always()
+        run: |
+          $root = "build/${{ matrix.arch }}"
+          $exe = @(Get-ChildItem "$root/Debug" -Filter *.exe -ErrorAction SilentlyContinue)
+          $obj16 = @(Get-ChildItem $root -Filter 'asm_*.obj' -ErrorAction SilentlyContinue)
+          $samples = @(Get-ChildItem 'Irvine/Examples' -Recurse -Filter *.asm -File)
+
+          Write-Host "samples : $($samples.Count) .asm files in Irvine/Examples"
+          Write-Host "exe     : $($exe.Count) in $root/Debug"
+          Write-Host "16-bit  : $($obj16.Count) OMF objects"
+
+          $lines = @(
+            "### CMake ${{ matrix.arch }} - ${{ job.status }}"
+            ''
+            '| Item | Count |'
+            '| --- | --- |'
+            "| Sample sources (Irvine/Examples) | $($samples.Count) |"
+            "| Executables built | $($exe.Count) |"
+            "| 16-bit OMF objects (x86 tree only) | $($obj16.Count) |"
+            ''
+            'Excluded from the build (see cmake/AsmSamples.cmake): 16-bit library sources (Lib16),'
+            'two samples with upstream typos (ch08/Smallint.asm, ch11/TimingLoop.asm), the'
+            'compiler-generated listings in ch13/ArraySum_bak and the spare module'
+            'ch08/32 bit/public_and_extern/sub2.asm.'
+          )
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $lines
