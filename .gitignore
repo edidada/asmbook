@@ -1,3 +1,14 @@
 # Local/CI build output
 /build/
 .idea/
+
+# Visual Studio scratch files that the sample archives happen to carry.
+# The extracted sources, headers and libraries are tracked; these caches are not.
+.vs/
+*.suo
+*.sdf
+*.ipch
+*.tlog
+*.ilk
+*.pdb
+*.lastbuildstate
